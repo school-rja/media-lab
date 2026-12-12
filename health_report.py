@@ -47,15 +47,22 @@ def streams_of_type(media_file: MediaFile, codec_type: str) -> list[Stream]:
     return [stream for stream in media_file.streams if stream.codec_type == codec_type]
 
 
-def needs_transcoding(media_file: MediaFile) -> bool:
+def needs_transcoding(media_file: MediaFile) -> list[str]:
+    reasons = []
     for stream in streams_of_type(media_file, "video"):
-        if stream.codec_name != "h264" or stream.bit_depth > 8:
-            return True
+        if stream.codec_name != "h264":
+            reasons.append(f"Videocodec {stream.codec_name} statt h264")
+        if stream.bit_depth > 8:
+            reasons.append(f"Farbtiefe {stream.bit_depth} Bit über 8 Bit")
     for stream in streams_of_type(media_file, "audio"):
         if stream.codec_name in ("dts", "truehd"):
-            return True
-    return False
+            reasons.append(f"Nicht unterstützter Audiocodec {stream.codec_name}")
+    return reasons
 
 
 for media_file in library:
-    print(media_file.file_name, needs_transcoding(media_file))
+    reasons = needs_transcoding(media_file)
+    if reasons:
+        print("transcode:", media_file.file_name, "-", ", ".join(reasons))
+    else:
+        print("direct:", media_file.file_name)
