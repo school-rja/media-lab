@@ -1,5 +1,4 @@
-# Videos gehören nicht ins Repository: gross, binär und meist urheberrechtlich geschützt.
-media/
-
-# Von Python erzeugt
+/media/
+/meta-data/
+/output.json
 __pycache__/

@@ -1,67 +1,45 @@
 # Media-Lab: Gesundheitsbericht der Mediathek
-# Startpunkt für Termin 3 (12. Dezember).
-# Die Daten beschreiben die vier Testfilme in media/movies.
-# Am 19. Dezember lesen wir sie mit ffprobe direkt aus den Dateien.
+
 
 import argparse
-import shutil
-import subprocess
-from dataclasses import dataclass
 from pathlib import Path
+from colors import Colors
+from catalogue import library, clients
+from models import MediaFile, ClientProfile
+from media_files import get_media_files
+from extract_metadata import extract_metadata, probe_video
 
 
-@dataclass
-class Stream:
-    codec_type: str  # "video", "audio" oder "subtitle"
-    codec_name: str
-    language: str | None = None
-    channels: int = 0
-    bit_depth: int = 0
-
-
-@dataclass
-class MediaFile:
-    file_name: str
-    duration_seconds: int
-    streams: list[Stream]
-
-
-library = [
-    MediaFile("Direct Play H264 AAC (2026).mp4", 20, [
-        Stream("video", "h264", bit_depth=8),
-        Stream("audio", "aac", language="eng", channels=2),
-    ]),
-    MediaFile("HEVC 10bit AC3 Surround (2026).mkv", 20, [
-        Stream("video", "hevc", bit_depth=10),
-        Stream("audio", "ac3", language="eng", channels=6),
-    ]),
-    MediaFile("H264 DTS Audio (2026).mkv", 20, [
-        Stream("video", "h264", bit_depth=8),
-        Stream("audio", "dts", language="eng", channels=2),
-    ]),
-    MediaFile("H264 ASS Subtitles (2026).mkv", 20, [
-        Stream("video", "h264", bit_depth=8),
-        Stream("audio", "aac", language="eng", channels=2),
-        Stream("subtitle", "ass", language="deu"),
-    ]),
-]
-
-
-def streams_of_type(media_file: MediaFile, codec_type: str) -> list[Stream]:
-    return [stream for stream in media_file.streams if stream.codec_type == codec_type]
-
-
-def needs_transcoding(media_file: MediaFile) -> list[str]:
+def transcoding_reasons(media_file: MediaFile, client: ClientProfile) -> list[str]:
+    """Determine the reasons why a media file would need to be transcoded for a given client profile. Empty list if no transcoding is needed"""
+    
     reasons = []
-    for stream in streams_of_type(media_file, "video"):
-        if stream.codec_name != "h264":
-            reasons.append(f"Videocodec {stream.codec_name} statt h264")
-        if stream.bit_depth > 8:
-            reasons.append(f"Farbtiefe {stream.bit_depth} Bit über 8 Bit")
-    for stream in streams_of_type(media_file, "audio"):
-        if stream.codec_name in ("dts", "truehd"):
-            reasons.append(f"Nicht unterstützter Audiocodec {stream.codec_name}")
+    for stream in media_file.streams:
+        if stream.codec_type == "video":
+            if stream.codec_name not in client.video_codecs:
+                reasons.append(f"Video-Codec {stream.codec_name}")
+            if stream.bit_depth > client.maximum_bit_depth:
+                reasons.append(f"Farbtiefe {stream.bit_depth} Bit")
+        elif stream.codec_type == "audio":
+            if stream.codec_name not in client.audio_codecs:
+                reasons.append(f"Audio-Codec {stream.codec_name}")
+        elif stream.codec_type == "subtitle":
+            if stream.codec_name not in client.subtitle_codecs:
+                reasons.append(f"Untertitel {stream.codec_name} einbrennen")
     return reasons
+
+
+def print_report(client: ClientProfile) -> None:
+    """Print a health report for a given client profile."""
+
+    print(f"Gesundheitsbericht für: {client.name}")
+    for media_file in library:
+        reasons = transcoding_reasons(media_file, client)
+        if reasons:
+            print(f"  {Colors.BG_RED}UMWANDELN{Colors.END}  {Colors.BOLD}{media_file.file_name}{Colors.END}: {', '.join(reasons)}")
+        else:
+            print(f"  {Colors.BG_GREEN}OK{Colors.END}         {Colors.BOLD}{media_file.file_name}{Colors.END}")
+    print()
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -80,43 +58,21 @@ def default_video() -> Path:
     return sample
 
 
-def export_probe(video: Path) -> None:
-    if not video.is_file():
-        raise SystemExit(f"Video nicht gefunden: {video}")
-    ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
-        packages = Path.home() / "AppData/Local/Microsoft/WinGet/Packages"
-        ffprobe = next(packages.glob("Gyan.FFmpeg*/**/bin/ffprobe.exe"), None)
-    if not ffprobe:
-        raise SystemExit("ffprobe nicht gefunden. Prüfe die FFmpeg-Installation und den PATH.")
-    output = BASE_DIR / "output.json"
-    print(f"Analysiere: {video}")
-    try:
-        result = subprocess.run([
-            ffprobe, "-v", "error", "-print_format", "json",
-            "-show_format", "-show_streams", str(video),
-        ], check=True, stdout=subprocess.PIPE)
-        output.write_bytes(result.stdout)
-    except OSError as error:
-        raise SystemExit(str(error)) from None
-    except subprocess.CalledProcessError:
-        raise SystemExit(f"ffprobe konnte {video} nicht analysieren.") from None
-    print(f"Metadaten gespeichert in {output}")
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--probe", nargs="?", type=Path, default=argparse.SUPPRESS,
+                        help="Ein Video als output.json analysieren")
+    args = parser.parse_args()
+    if hasattr(args, "probe"):
+        probe_video(args.probe or default_video(), BASE_DIR / "output.json")
+        return
+
+    for client in clients:
+        print_report(client)
+    for video in get_media_files(str(BASE_DIR)):
+        extract_metadata(video, BASE_DIR / "meta-data")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--probe", nargs="?", type=Path, metavar="VIDEO",
-        const=None, default=argparse.SUPPRESS,
-        help="Format und Streams mit ffprobe in output.json speichern",
-    )
-    args = parser.parse_args()
-    if not hasattr(args, "probe"):
-        for media_file in library:
-            reasons = needs_transcoding(media_file)
-            if reasons:
-                print("transcode:", media_file.file_name, "-", ", ".join(reasons))
-            else:
-                print("direct:", media_file.file_name)
-    export_probe(getattr(args, "probe", None) or default_video())
+    main()
