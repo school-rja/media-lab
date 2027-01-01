@@ -4,7 +4,8 @@
 import argparse
 from pathlib import Path
 from colors import Colors
-from catalogue import library, clients
+from catalogue import clients
+from metadata_reader import read_media_file
 from models import MediaFile, ClientProfile
 from media_files import get_media_files
 from extract_metadata import extract_metadata, probe_video
@@ -29,7 +30,7 @@ def transcoding_reasons(media_file: MediaFile, client: ClientProfile) -> list[st
     return reasons
 
 
-def print_report(client: ClientProfile) -> None:
+def print_report(client: ClientProfile, library: list[MediaFile]) -> None:
     """Print a health report for a given client profile."""
 
     print(f"Gesundheitsbericht für: {client.name}")
@@ -68,10 +69,14 @@ def main():
         probe_video(args.probe or default_video(), BASE_DIR / "output.json")
         return
 
-    for client in clients:
-        print_report(client)
+    library = []
     for video in get_media_files(str(BASE_DIR)):
-        extract_metadata(video, BASE_DIR / "meta-data")
+        json_path = extract_metadata(video, BASE_DIR / "meta-data")
+        media_file = read_media_file(str(json_path))
+        library.append(media_file)
+
+    for client in clients:
+        print_report(client, library)
 
 
 if __name__ == "__main__":
