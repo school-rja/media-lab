@@ -16,8 +16,9 @@ def extract_metadata(media_file_path: str, metadata_folder_path: Path) -> Path:
     video = Path(media_file_path)
     output = Path(metadata_folder_path) / (video.name + ".json")
     if output.exists() and output.stat().st_mtime_ns >= video.stat().st_mtime_ns:
+        print(f"aktuell: {video.name}")
         return output
 
-    print(f"Analysiere {video.name}")
+    print(f"ffprobe: {video.name}")
     probe_video(video, output)
     return output
